@@ -21,7 +21,7 @@ from pathlib import Path
 
 import cv2
 import torch
-import torchvision.transforms.functional as F  # type: ignore  # noqa: N812
+import torchvision.transforms.functional as F  # type: ignore
 from tqdm import tqdm  # type: ignore
 
 from lerobot.datasets import LeRobotDataset
@@ -211,7 +211,14 @@ def convert_lerobot_dataset_to_cropped_lerobot_dataset(
         # Create a copy of the frame to add to the new dataset
         new_frame = {}
         for key, value in frame.items():
-            if key in ("task_index", "timestamp", "episode_index", "frame_index", "index", "task"):
+            if key in (
+                "task_index",
+                "timestamp",
+                "episode_index",
+                "frame_index",
+                "index",
+                "task",
+            ):
                 continue
             if key in (DONE, REWARD):
                 # if not isinstance(value, str) and len(value.shape) == 0:
@@ -223,7 +230,11 @@ def convert_lerobot_dataset_to_cropped_lerobot_dataset(
                 cropped = F.crop(value, top, left, height, width)
                 value = F.resize(cropped, resize_size)
                 value = value.clamp(0, 1)
-            if key.startswith("complementary_info") and isinstance(value, torch.Tensor) and value.dim() == 0:
+            if (
+                key.startswith("complementary_info")
+                and isinstance(value, torch.Tensor)
+                and value.dim() == 0
+            ):
                 value = value.unsqueeze(0)
             new_frame[key] = value
 
@@ -240,12 +251,14 @@ def convert_lerobot_dataset_to_cropped_lerobot_dataset(
 
     if push_to_hub:
         new_dataset.push_to_hub()
-
+    new_dataset.finalize()
     return new_dataset
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Crop rectangular ROIs from a LeRobot dataset.")
+    parser = argparse.ArgumentParser(
+        description="Crop rectangular ROIs from a LeRobot dataset."
+    )
     parser.add_argument(
         "--repo-id",
         type=str,
@@ -300,7 +313,9 @@ if __name__ == "__main__":
     for key, roi in rois.items():
         print(f"{key}: {roi}")
 
-    new_repo_id = args.new_repo_id if args.new_repo_id else args.repo_id + "_cropped_resized"
+    new_repo_id = (
+        args.new_repo_id if args.new_repo_id else args.repo_id + "_cropped_resized"
+    )
 
     if args.new_repo_id:
         new_dataset_name = args.new_repo_id.split("/")[-1]
