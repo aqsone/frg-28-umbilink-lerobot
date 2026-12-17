@@ -17,7 +17,11 @@
 import logging
 from typing import TYPE_CHECKING
 
-from lerobot.utils.import_utils import _hidapi_available, _pygame_available, require_package
+from lerobot.utils.import_utils import (
+    _hidapi_available,
+    _pygame_available,
+    require_package,
+)
 from lerobot.utils.keyboard_input import pynput_can_capture
 
 from ..utils import TeleopEvents
@@ -56,11 +60,9 @@ class InputController:
 
     def start(self):
         """Start the controller and initialize resources."""
-        pass
 
     def stop(self):
         """Stop the controller and release resources."""
-        pass
 
     def get_deltas(self):
         """Get the current movement deltas (dx, dy, dz) in meters."""
@@ -68,7 +70,6 @@ class InputController:
 
     def update(self):
         """Update controller state - call this once per frame."""
-        pass
 
     def __enter__(self):
         """Support for use in 'with' statements."""
@@ -234,7 +235,9 @@ class GamepadController(InputController):
         pygame.joystick.init()
 
         if pygame.joystick.get_count() == 0:
-            logging.error("No gamepad detected. Please connect a gamepad and try again.")
+            logging.error(
+                "No gamepad detected. Please connect a gamepad and try again."
+            )
             self.running = False
             return
 
@@ -262,22 +265,22 @@ class GamepadController(InputController):
         """Process pygame events to get fresh gamepad readings."""
         for event in pygame.event.get():
             if event.type == pygame.JOYBUTTONDOWN:
-                if event.button == 3:
-                    self.episode_end_status = TeleopEvents.SUCCESS
+                # if event.button == 3:
+                #     self.episode_end_status = TeleopEvents.SUCCESS
                 # A button (1) for failure
-                elif event.button == 1:
+                if event.button == 1:
                     self.episode_end_status = TeleopEvents.FAILURE
                 # X button (0) for rerecord
                 elif event.button == 0:
                     self.episode_end_status = TeleopEvents.RERECORD_EPISODE
 
-                # RB button (6) for closing gripper
-                elif event.button == 6:
-                    self.close_gripper_command = True
+                # # RB button (6) for closing gripper
+                # elif event.button == 6:
+                #     self.close_gripper_command = True
 
-                # LT button (7) for opening gripper
-                elif event.button == 7:
-                    self.open_gripper_command = True
+                # # LT button (7) for opening gripper
+                # elif event.button == 7:
+                #     self.open_gripper_command = True
 
             # Reset episode status on button release
             elif event.type == pygame.JOYBUTTONUP:
@@ -296,6 +299,19 @@ class GamepadController(InputController):
             else:
                 self.intervention_flag = False
 
+        # Lecture directe des gâchettes analogiques après le rafraîchissement des événements
+        # ZR (axe 5) pour fermer la pince, ZL (axe 2) pour l'ouvrir
+        self.close_gripper_command = self.joystick.get_axis(5) > 0.5
+        self.open_gripper_command = self.joystick.get_axis(2) > 0.5
+
+        # Bouton d'intervention (bouton 5) évalué à chaque cycle
+        self.intervention_flag = bool(self.joystick.get_button(5))
+
+        if self.joystick.get_button(3):
+            self.episode_end_status = TeleopEvents.SUCCESS
+        elif self.episode_end_status == TeleopEvents.SUCCESS:
+            self.episode_end_status = None
+
     def get_deltas(self):
         """Get the current movement deltas from gamepad state."""
         try:
@@ -305,7 +321,7 @@ class GamepadController(InputController):
             x_input = self.joystick.get_axis(1)  # Left/Right
 
             # Right stick Y (typically axis 3 or 4)
-            z_input = self.joystick.get_axis(3)  # Up/Down for Z
+            z_input = self.joystick.get_axis(4)  # Up/Down for Z
 
             # Apply deadzone to avoid drift
             x_input = 0 if abs(x_input) < self.deadzone else x_input
@@ -362,7 +378,10 @@ class GamepadControllerHID(InputController):
         devices = hid.enumerate()
         for device in devices:
             device_name = device["product_string"]
-            if any(controller in device_name for controller in ["Logitech", "Xbox", "PS4", "PS5"]):
+            if any(
+                controller in device_name
+                for controller in ["Logitech", "Xbox", "PS4", "PS5"]
+            ):
                 return device
 
         logging.error(
@@ -396,7 +415,9 @@ class GamepadControllerHID(InputController):
 
         except OSError as e:
             logging.error(f"Error opening gamepad: {e}")
-            logging.error("You might need to run this with sudo/admin privileges on some systems")
+            logging.error(
+                "You might need to run this with sudo/admin privileges on some systems"
+            )
             self.running = False
 
     def stop(self):

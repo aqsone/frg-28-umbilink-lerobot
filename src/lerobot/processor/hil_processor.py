@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 import numpy as np
 import torch
-import torchvision.transforms.functional as F  # noqa: N812
+import torchvision.transforms.functional as F
 
 from lerobot.configs import PipelineFeatureType, PolicyFeature
 from lerobot.teleoperators.utils import TeleopEvents
@@ -458,7 +458,6 @@ class GripperPenaltyProcessorStep(ProcessorStep):
 
     def reset(self) -> None:
         """Resets the processor's internal state."""
-        pass
 
     def transform_features(
         self, features: dict[PipelineFeatureType, dict[str, PolicyFeature]]
@@ -531,7 +530,9 @@ class InterventionActionProcessorStep(ProcessorStep):
             else:
                 action_list = teleop_action
 
-            teleop_action_tensor = torch.tensor(action_list, dtype=action.dtype, device=action.device)
+            teleop_action_tensor = torch.tensor(
+                action_list, dtype=action.dtype, device=action.device
+            )
             new_transition[TransitionKey.ACTION] = teleop_action_tensor
 
         # Handle episode termination
@@ -630,13 +631,28 @@ class RewardClassifierProcessorStep(ProcessorStep):
         # Extract images from observation
         images = {key: value for key, value in observation.items() if "image" in key}
 
+        # import cv2
+
+        # for key, tens_img in images.items():
+        #     img_name = key.split(".")[-1]
+        #     img = tens_img.squeeze(0).numpy().transpose(1, 2, 0)
+        #     img = (255 * img).astype(int)
+
+        #     print(f"{tens_img.mean() = } | {tens_img.min() = } | {tens_img.max() = }")
+        #     cv2.imwrite(
+        #         f"/home/aqsone/frg-28-umbilink/hilserl_project/data/tmp_img_{img_name}.png",
+        #         img,
+        #     )
+
         if not images:
             return new_transition
 
         # Run reward classifier
         start_time = time.perf_counter()
         with torch.inference_mode():
-            success = self.reward_classifier.predict_reward(images, threshold=self.success_threshold)
+            success = self.reward_classifier.predict_reward(
+                images, threshold=self.success_threshold
+            )
 
         classifier_frequency = 1 / (time.perf_counter() - start_time)
 
@@ -644,6 +660,10 @@ class RewardClassifierProcessorStep(ProcessorStep):
         reward = new_transition.get(TransitionKey.REWARD, 0.0)
         terminated = new_transition.get(TransitionKey.DONE, False)
 
+        print(
+            f"[RC] prob={success} | reward={reward:.1f} | done={terminated}",
+            flush=True,
+        )
         if math.isclose(success, 1, abs_tol=1e-2):
             reward = self.success_reward
             if self.terminate_on_success:
