@@ -53,6 +53,7 @@ from pathlib import Path
 from pprint import pformat
 from typing import TYPE_CHECKING, Any
 
+from lerobot.rl.video_hub import EpisodeVideoRecorder
 from lerobot.utils.import_utils import _grpc_available, require_package
 
 if TYPE_CHECKING or _grpc_available:
@@ -81,15 +82,13 @@ from lerobot.common.train_utils import (
     should_save_checkpoint,
     update_last_checkpoint,
 )
-
-# from lerobot.common.wandb_utils import WandBLogger
-from lerobot.rl.mlflow_logger import MLflowLogger as WandBLogger
-
-atexit.register(lambda: [logger.close() for logger in WandBLogger.instances])
 from lerobot.configs import parser
 from lerobot.datasets import LeRobotDataset, make_dataset
 from lerobot.optim import load_optimizer_state
 from lerobot.policies import make_policy, make_pre_post_processors
+
+# from lerobot.common.wandb_utils import WandBLogger
+from lerobot.rl.mlflow_logger import MLflowLogger as WandBLogger
 from lerobot.robots import so_follower  # noqa: F401
 from lerobot.teleoperators import gamepad, so_leader  # noqa: F401
 from lerobot.teleoperators.utils import TeleopEvents
@@ -128,15 +127,15 @@ from .learner_service import MAX_WORKERS, SHUTDOWN_TIMEOUT, LearnerService
 from .train_rl import TrainRLServerPipelineConfig
 from .trainer import RLTrainer
 
+atexit.register(lambda: [logger.close() for logger in WandBLogger.instances])
+
 
 @parser.wrap()
 def train_cli(cfg: TrainRLServerPipelineConfig):
     # Fail fast with a friendly error if the optional ``hilserl`` extra is missing.
     require_package("grpcio", extra="hilserl", import_name="grpc")
     if not use_threads(cfg):
-        ensure_multiprocessing_start_method(
-            cfg.policy.concurrency.multiprocessing_context
-        )
+        ensure_multiprocessing_start_method(cfg.policy.concurrency.multiprocessing_context)
 
     # Use the job_name from the config
     train(
@@ -162,9 +161,7 @@ def train(cfg: TrainRLServerPipelineConfig, job_name: str | None = None):
         job_name = cfg.job_name
 
     if job_name is None:
-        raise ValueError(
-            "Job name must be specified either in config or as a parameter"
-        )
+        raise ValueError("Job name must be specified either in config or as a parameter")
 
     display_pid = False
     if not use_threads(cfg):
@@ -203,9 +200,7 @@ def train(cfg: TrainRLServerPipelineConfig, job_name: str | None = None):
     torch.backends.cuda.matmul.allow_tf32 = True
 
     is_threaded = use_threads(cfg)
-    shutdown_event = ProcessSignalHandler(
-        is_threaded, display_pid=display_pid
-    ).shutdown_event
+    shutdown_event = ProcessSignalHandler(is_threaded, display_pid=display_pid).shutdown_event
 
     start_learner_threads(
         cfg=cfg,
@@ -328,9 +323,7 @@ def add_actor_information_and_train(
     fps = cfg.env.fps
     log_freq = cfg.log_freq
     save_freq = cfg.save_freq
-    policy_parameters_push_frequency = (
-        cfg.policy.actor_learner_config.policy_parameters_push_frequency
-    )
+    policy_parameters_push_frequency = cfg.policy.actor_learner_config.policy_parameters_push_frequency
     saving_checkpoint = cfg.save_checkpoint
     online_steps = cfg.policy.online_steps
 
@@ -399,17 +392,17 @@ def add_actor_information_and_train(
 
     logging.info("Starting learner thread")
     interaction_message = None
-    optimization_step = (
-        resume_optimization_step if resume_optimization_step is not None else 0
-    )
+    optimization_step = resume_optimization_step if resume_optimization_step is not None else 0
     algorithm.optimization_step = optimization_step
-    interaction_step_shift = (
-        resume_interaction_step if resume_interaction_step is not None else 0
-    )
+    interaction_step_shift = resume_interaction_step if resume_interaction_step is not None else 0
 
     dataset_repo_id = None
     if cfg.dataset is not None:
         dataset_repo_id = cfg.dataset.repo_id
+
+    video_recorder = (
+        EpisodeVideoRecorder(wandb_logger, every_n_episodes=5, fps=10) if wandb_logger is not None else None
+    )
 
     # NOTE: THIS IS THE MAIN LOOP OF THE LEARNER
     while True:
@@ -425,6 +418,7 @@ def add_actor_information_and_train(
             offline_replay_buffer=offline_replay_buffer,
             dataset_repo_id=dataset_repo_id,
             shutdown_event=shutdown_event,
+            video_recorder=video_recorder,
         )
 
         # Process all available interaction messages sent by the actor server
@@ -446,9 +440,7 @@ def add_actor_information_and_train(
 
         # Push policy to actors if needed
         if time.time() - last_time_policy_pushed > policy_parameters_push_frequency:
-            push_actor_policy_to_queue(
-                parameters_queue=parameters_queue, algorithm=algorithm
-            )
+            push_actor_policy_to_queue(parameters_queue=parameters_queue, algorithm=algorithm)
             last_time_policy_pushed = time.time()
 
         training_infos = stats.to_log_dict()
@@ -458,26 +450,18 @@ def add_actor_information_and_train(
         if log_freq > 0 and optimization_step % log_freq == 0:
             training_infos["replay_buffer_size"] = len(replay_buffer)
             if offline_replay_buffer is not None:
-                training_infos["offline_replay_buffer_size"] = len(
-                    offline_replay_buffer
-                )
+                training_infos["offline_replay_buffer_size"] = len(offline_replay_buffer)
             training_infos["Optimization step"] = optimization_step
 
             # Log training metrics
             if wandb_logger:
-                wandb_logger.log_dict(
-                    d=training_infos, mode="train", custom_step_key="Optimization step"
-                )
+                wandb_logger.log_dict(d=training_infos, mode="train", custom_step_key="Optimization step")
 
         # Calculate and log optimization frequency
         time_for_one_optimization_step = time.time() - time_for_one_optimization_step
-        frequency_for_one_optimization_step = 1 / (
-            time_for_one_optimization_step + 1e-9
-        )
+        frequency_for_one_optimization_step = 1 / (time_for_one_optimization_step + 1e-9)
 
-        logging.info(
-            f"[LEARNER] Optimization frequency loop [Hz]: {frequency_for_one_optimization_step}"
-        )
+        logging.info(f"[LEARNER] Optimization frequency loop [Hz]: {frequency_for_one_optimization_step}")
 
         # Log optimization frequency
         if wandb_logger:
@@ -494,9 +478,7 @@ def add_actor_information_and_train(
             logging.info(f"[LEARNER] Number of optimization step: {optimization_step}")
 
         # Save checkpoint at specified intervals
-        if saving_checkpoint and should_save_checkpoint(
-            optimization_step, save_freq, online_steps
-        ):
+        if saving_checkpoint and should_save_checkpoint(optimization_step, save_freq, online_steps):
             save_training_checkpoint(
                 cfg=cfg,
                 optimization_step=optimization_step,
@@ -626,16 +608,10 @@ def save_training_checkpoint(
     """
     logging.info(f"Checkpoint policy after step {optimization_step}")
     _num_digits = max(6, len(str(online_steps)))
-    interaction_step = (
-        interaction_message["Interaction step"]
-        if interaction_message is not None
-        else 0
-    )
+    interaction_step = interaction_message["Interaction step"] if interaction_message is not None else 0
 
     # Create checkpoint directory
-    checkpoint_dir = get_step_checkpoint_dir(
-        cfg.output_dir, online_steps, optimization_step
-    )
+    checkpoint_dir = get_step_checkpoint_dir(cfg.output_dir, online_steps, optimization_step)
 
     # Save policy artifacts (pretrained_model/) + Trainer scaffolding (training_state/).
     save_checkpoint(
@@ -675,9 +651,7 @@ def save_training_checkpoint(
     # NOTE: Handle the case where the dataset repo id is not specified in the config
     # eg. RL training without demonstrations data
     repo_id_buffer_save = cfg.env.task if dataset_repo_id is None else dataset_repo_id
-    replay_buffer.to_lerobot_dataset(
-        repo_id=repo_id_buffer_save, fps=fps, root=dataset_dir
-    )
+    replay_buffer.to_lerobot_dataset(repo_id=repo_id_buffer_save, fps=fps, root=dataset_dir)
 
     if offline_replay_buffer is not None:
         dataset_offline_dir = os.path.join(cfg.output_dir, "dataset_offline")
@@ -735,9 +709,7 @@ def handle_resume_logic(
     # Case 2: Resuming training
     checkpoint_dir = os.path.join(out_dir, CHECKPOINTS_DIR, LAST_CHECKPOINT_LINK)
     if not os.path.exists(checkpoint_dir):
-        raise RuntimeError(
-            f"No model checkpoint found in {checkpoint_dir} for resume=True"
-        )
+        raise RuntimeError(f"No model checkpoint found in {checkpoint_dir} for resume=True")
 
     # Log that we found a valid checkpoint and are resuming
     logging.info(
@@ -749,9 +721,7 @@ def handle_resume_logic(
     )
 
     # Load config using Draccus
-    checkpoint_cfg_path = os.path.join(
-        checkpoint_dir, PRETRAINED_MODEL_DIR, "train_config.json"
-    )
+    checkpoint_cfg_path = os.path.join(checkpoint_dir, PRETRAINED_MODEL_DIR, "train_config.json")
     checkpoint_cfg = TrainRLServerPipelineConfig.from_pretrained(checkpoint_cfg_path)
 
     # Ensure resume flag is set in returned config
@@ -832,14 +802,10 @@ def log_training_info(cfg: TrainRLServerPipelineConfig, policy: nn.Module) -> No
         cfg (TrainRLServerPipelineConfig): Training configuration
         policy (nn.Module): Policy model
     """
-    num_learnable_params = sum(
-        p.numel() for p in policy.parameters() if p.requires_grad
-    )
+    num_learnable_params = sum(p.numel() for p in policy.parameters() if p.requires_grad)
     num_total_params = sum(p.numel() for p in policy.parameters())
 
-    logging.info(
-        colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}"
-    )
+    logging.info(colored("Output dir:", "yellow", attrs=["bold"]) + f" {cfg.output_dir}")
     logging.info(f"{cfg.env.task=}")
     logging.info(f"{cfg.policy.online_steps=}")
     logging.info(f"{num_learnable_params=} ({format_big_number(num_learnable_params)})")
@@ -1000,9 +966,7 @@ def process_interaction_message(
 
     # Log if logger available
     if wandb_logger:
-        wandb_logger.log_dict(
-            d=message, mode="train", custom_step_key="Interaction step"
-        )
+        wandb_logger.log_dict(d=message, mode="train", custom_step_key="Interaction step")
 
     return message
 
@@ -1013,6 +977,7 @@ def process_transitions(
     offline_replay_buffer: ReplayBuffer,
     dataset_repo_id: str | None,
     shutdown_event: Any,  # Event
+    video_recorder: EpisodeVideoRecorder | None = None,
 ):
     """Process all available transitions from the queue.
 
@@ -1040,10 +1005,35 @@ def process_transitions(
             replay_buffer.add(**transition)
 
             # Add to offline buffer if it's an intervention
-            if dataset_repo_id is not None and transition.get(
-                "complementary_info", {}
-            ).get(TeleopEvents.IS_INTERVENTION.value):
+            complementary_info = transition.get("complementary_info") or {}
+            is_intervention = bool(complementary_info.get(TeleopEvents.IS_INTERVENTION.value, False))
+            if dataset_repo_id is not None and is_intervention:
                 offline_replay_buffer.add(**transition)
+
+            # Record HUD video for MLflow
+            if video_recorder is not None:
+                if video_recorder.active:
+                    state = transition["state"]
+                    act = transition[ACTION]
+                    act = act.detach().cpu().numpy() if hasattr(act, "detach") else act
+                    if getattr(act, "ndim", 1) > 1:
+                        act = act[0]
+
+                    rew = transition.get("reward", 0.0)
+                    rew = float(rew.item()) if hasattr(rew, "item") else float(rew)
+
+                    video_recorder.add_step(
+                        front=state["observation.images.front"],
+                        wrist=state["observation.images.wrist"],
+                        action=act,
+                        is_intervention=is_intervention,
+                        reward=rew,
+                    )
+
+                done = bool(transition.get("done", False))
+                truncated = bool(transition.get("truncated", False))
+                if done or truncated:
+                    video_recorder.end_episode()
 
 
 def process_interaction_messages(
